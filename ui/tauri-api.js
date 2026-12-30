@@ -59,3 +59,27 @@ document.addEventListener('mousedown', event => {
   event.preventDefault();
   void T.window.getCurrentWindow().startDragging();
 });
+
+// A frameless window has no system border to grab.
+if (new URLSearchParams(location.search).get('page') === 'toolbar') {
+  for (const direction of ['North', 'South', 'East', 'West', 'NorthEast', 'NorthWest', 'SouthEast', 'SouthWest']) {
+    const edge = document.createElement('div');
+    const side = direction.replace(/[a-z]/g, '').toLowerCase();
+    edge.className = 'resize-edge';
+    edge.style.cursor = side + '-resize';
+    edge.dataset.side = side;
+    if (side.includes('n')) edge.style.top = '0';
+    if (side.includes('s')) edge.style.bottom = '0';
+    if (side.includes('e')) edge.style.right = '0';
+    if (side.includes('w')) edge.style.left = '0';
+    if (side.length === 2) edge.style.width = edge.style.height = '12px';
+    else if ('ns'.includes(side)) Object.assign(edge.style, { left: '12px', right: '12px', height: '5px' });
+    else Object.assign(edge.style, { top: '12px', bottom: '12px', width: '5px' });
+    edge.addEventListener('mousedown', event => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      void T.window.getCurrentWindow().startResizeDragging(direction);
+    });
+    document.body.append(edge);
+  }
+}

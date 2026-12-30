@@ -16,7 +16,8 @@ const gesture = (id, fn) => $(id).addEventListener('click', () => { try { void P
 window.addEventListener('unhandledrejection', event => { event.preventDefault(); report(event.reason); });
 
 if (page === 'desktop') {
-  const config = await api.desktopConfig(), canvas = $('desktop-canvas'), ctx = canvas.getContext('2d');
+  const config = await api.desktopConfig();
+  const canvas = $('desktop-canvas'), ctx = canvas.getContext('2d');
   if (config.background) {
     const backdrop = new Image(); backdrop.src = config.background; await backdrop.decode();
     backdrop.className = 'desktop-backdrop';
@@ -28,13 +29,16 @@ if (page === 'desktop') {
     // Selection surfaces need only a lightweight outline, not Retina-sized
     // screenshot buffers on every display. Coordinate mapping stays in DIP.
     const scale = Math.min(1, 1920 / Math.max(innerWidth, innerHeight));
-    canvas.width = Math.round(innerWidth * scale); canvas.height = Math.round(innerHeight * scale);
+    const w = Math.round(innerWidth * scale), h = Math.round(innerHeight * scale);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    else ctx.clearRect(0, 0, w, h);
     if (mark) drawMark(ctx, mark.kind, mark.points.map(p => [(p[0] - config.bounds.x) / config.bounds.width, (p[1] - config.bounds.y) / config.bounds.height]), canvas.width, canvas.height);
   }
   const point = e => [config.bounds.x + e.clientX * config.bounds.width / innerWidth, config.bounds.y + e.clientY * config.bounds.height / innerHeight];
   const progress = () => { render({ kind: config.kind, points }); if (points.length >= 2) void api.desktopMark(points).catch(() => {}); };
   api.onDesktopProgress(render); render();
-  if (config.background) requestAnimationFrame(() => requestAnimationFrame(() => { void api.desktopReady().catch(report); }));
+  // Hidden WebKit windows may suspend animation frames until they are shown.
+  if (config.background) void api.desktopReady().catch(report);
   canvas.addEventListener('pointerdown', e => { if (e.button !== 0) return; drawing = true; points = [point(e)]; canvas.setPointerCapture(e.pointerId); progress(); });
   canvas.addEventListener('pointermove', e => {
     if (!drawing) return;
@@ -66,7 +70,20 @@ if (page === 'desktop') {
 }
 if (page === 'mark') {
   const capture = await api.frozen(), canvas = $('mark-canvas'), ctx = canvas.getContext('2d');
-  const render = () => { const scale = Math.min(1, 1920 / Math.max(innerWidth, innerHeight)); canvas.width = Math.round(innerWidth * scale); canvas.height = Math.round(innerHeight * scale); drawMark(ctx, capture.kind, capture.liveMarkPoints || [[0, 0], [1, 1]], canvas.width, canvas.height); };
+  const render = () => {
+    const [width, height] = capture.liveMarkSize || [innerWidth, innerHeight];
+    // WebKit CSS pixels can differ from compositor logical pixels.
+    if (capture.liveMarkSize) {
+      const win = window.__TAURI__.window.getCurrentWindow();
+      Promise.all([win.innerSize(), win.scaleFactor()]).then(([size, scale]) => {
+        canvas.style.width = Math.min(100, 100 * width * scale / size.width) + '%';
+        canvas.style.height = Math.min(100, 100 * height * scale / size.height) + '%';
+      }).catch(report);
+    }
+    canvas.width = Math.round(width);
+    canvas.height = Math.round(height);
+    drawMark(ctx, capture.kind, capture.liveMarkPoints || [[0, 0], [1, 1]], canvas.width, canvas.height);
+  };
   new ResizeObserver(render).observe(document.body); render();
 }
 
@@ -83,6 +100,21 @@ function copyToClipboard(state, ids, ready = Promise.resolve(state)) {
 }
 
 if (page === 'toolbar') {
+  const warning = $('privacy-toggle');
+  const closeWarning = () => warning.setAttribute('aria-expanded', 'false');
+  warning.addEventListener('click', () => {
+    warning.setAttribute('aria-expanded', String(warning.getAttribute('aria-expanded') !== 'true'));
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!$('privacy-warning').contains(event.target)) closeWarning();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && warning.getAttribute('aria-expanded') === 'true') {
+      closeWarning();
+      warning.blur();
+      event.stopImmediatePropagation();
+    }
+  }, true);
   let state, selectedId, refreshing = false, again = false, changingTarget = false, settingsSaving = false, appliedDefault, appliedKind, layout, trayOpen = false;
   const ready = d => d.ready ?? Boolean(d.comment.trim());
   const numbered = d => (d.marks?.length || 0) > 1;
@@ -149,10 +181,12 @@ if (page === 'toolbar') {
     if (refreshing) { again = true; return; } refreshing = true;
     try {
       state = await api.state(); const disabled = state.sending || state.capturing || state.updatingShortcut || changingTarget;
+      $('toolbar').classList.toggle('t3-dock', state.t3Toolbar);
+      if (state.t3Toolbar && state.capturing && trayOpen) setTray(false);
       applyLayout(state.settings.consoleLayout === 'pill' ? 'pill' : 'timeline');
       if (state.captureKind && appliedKind !== state.captureKind) { $('capture-kind').value = appliedKind = state.captureKind; }
       const seconds = state.settings?.countdownSeconds ?? 1;
-      $('capture').textContent = seconds ? `＋ Capture (${seconds}s)` : '＋ Capture';
+      $('capture').textContent = state.t3Toolbar ? (state.drafts.length ? '＋ Add another' : '＋ Capture') : seconds ? `＋ Capture (${seconds}s)` : '＋ Capture';
       const mode = state.preservedCaptureAvailable && state.settings.captureMode === 'preserved' ? 'Preserved frame' : 'Live marking';
       $('capture').title = `${mode}. Hides the Console, then waits ${seconds} seconds. Reopen any menu before marking. The shortcut has no countdown.`;
       $('save-settings').disabled = $('cancel-settings').disabled = disabled || settingsSaving;
@@ -177,7 +211,7 @@ if (page === 'toolbar') {
       }
       $('delivery-mode').disabled = disabled || settingsSaving || modes.length < 2;
       $('delivery-mode').title = state.destination?.detail || 'How the selected destination receives the batch.';
-      if (state.notice) $('notice').textContent = state.notice;
+      if (state.notice) $('notice').textContent = state.t3Toolbar && state.notice.startsWith('Annotate Console is aimed') ? 'T3 Code' : state.notice;
       const targets = [...state.destinations];
       if (state.destinationId && !targets.some(target => target.id === state.destinationId)) targets.unshift({ id: state.destinationId, group: 'offline', label: 'Selected session — offline', project: '', session: '', name: 'offline' });
       const optionsKey = JSON.stringify([targets, state.destinationId]);
@@ -216,6 +250,13 @@ if (page === 'toolbar') {
       $('copy-all').disabled = !state.drafts.length;
       $('capture').disabled = disabled || state.drafts.length >= state.settings.maxAnnotations;
       $('capture-kind').disabled = disabled;
+      for (const kind of ['freehand', 'rectangle']) {
+        const button = $('dock-' + kind);
+        button.disabled = disabled;
+        button.setAttribute('aria-pressed', String($('capture-kind').value === kind));
+      }
+      $('tray-toggle').disabled = state.t3Toolbar;
+      $('tray-toggle').title = state.t3Toolbar ? 'Annotations in this batch' : 'Show annotations';
       const full = state.drafts.length >= state.settings.maxAnnotations;
       $('entry-comment').disabled = disabled;
       $('entry-retake').disabled = $('entry-remove').disabled = $('entry-marks').disabled = disabled;
@@ -424,10 +465,15 @@ if (page === 'toolbar') {
     event.preventDefault();
     void copy([item.id]).catch(report);
   });
-  action('capture', () => api.capture({ kind: $('capture-kind').value }));
+  action('capture', async () => {
+    if (state.t3Toolbar && trayOpen) {
+      setTray(false);
+    }
+    await api.capture({ kind: $('capture-kind').value });
+  });
   action('clear', () => api.clear());
   action('close-console', () => api.quit());
-  action('tray-toggle', () => setTray(!trayOpen));
+  action('tray-toggle', () => { if (!state.t3Toolbar) setTray(!trayOpen); });
   action('entry-retake', () => { const item = selected(); if (item) return api.capture({ replaceId: item.id, kind: $('capture-kind').value }); });
   action('entry-reuse', () => { const item = selected(); if (item) return api.capture({ copyId: item.id, kind: $('capture-kind').value }); });
   action('entry-remove', () => { const item = selected(); if (item) return api.remove(item.id); });
@@ -438,6 +484,13 @@ if (page === 'toolbar') {
     const row = [...$('drafts').children].find(r => r.dataset.id === item.id);
     return api.detailOpen(item.id, Math.round(row?.getBoundingClientRect?.().top || 0));
   });
+  for (const kind of ['freehand', 'rectangle']) {
+    action('dock-' + kind, async () => {
+      $('capture-kind').value = appliedKind = kind;
+      await api.captureKind(kind);
+      await refresh();
+    });
+  }
   $('capture-kind').addEventListener('change', () => { appliedKind = $('capture-kind').value; void api.captureKind(appliedKind).catch(report); });
   $('console-body').addEventListener('dblclick', event => {
     if (!event.target.closest?.('img, .entry')) return;

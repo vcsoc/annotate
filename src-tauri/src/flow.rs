@@ -35,6 +35,9 @@ pub fn finish_capture(app: &AppHandle, message: Option<String>) {
         app::destroy(app, label);
     }
     app::changed(app);
+    if crate::t3_toolbar() {
+        lock(app).pill_mode = "collapsed".into();
+    }
     app::show_console(app);
     if let Some(message) = message {
         app::status(app, message);
@@ -165,7 +168,7 @@ async fn run_capture(
     if options.delay_ms > 0 {
         sleep(options.delay_ms.min(30_000), cancel).await?;
     }
-    if !cfg!(target_os = "macos") {
+    if !cfg!(target_os = "macos") && !crate::t3_toolbar() {
         sleep(350, cancel).await?;
     }
     if !platform::screen_capture_allowed(true) {
@@ -177,8 +180,10 @@ async fn run_capture(
     let mut live_points = None;
     let evidence = match desktop {
         Desktop::Hyprland | Desktop::Sway => {
-            let boxes = blocking(move || capture::app_windows(own)).await?;
-            if boxes.is_empty() {
+            let boxes = if crate::t3_toolbar() { Vec::new() } else {
+                blocking(move || capture::app_windows(own)).await?
+            };
+            if !crate::t3_toolbar() && boxes.is_empty() {
                 return Err("No application windows are available. Bring the app onscreen.".into());
             }
             if mode == "preserved" {
@@ -233,7 +238,7 @@ async fn run_capture(
                 }
             } else {
                 let mut marked = None;
-                if kind == "rectangle" {
+                if kind == "rectangle" && !crate::t3_toolbar() {
                     let token = cancel.clone();
                     let list = boxes.clone();
                     region = blocking(move || capture::wl::slurp(&list, &token)).await?;
@@ -258,7 +263,7 @@ async fn run_capture(
                     None => geometry::relative_mark(&region, &choice.target),
                 };
                 let points = mark_points(&choice.adjusted, &used_kind, relative)?;
-                sleep(150, cancel).await?;
+                if !crate::t3_toolbar() { sleep(150, cancel).await?; }
                 let target = choice.target;
                 let image = blocking(move || capture::wl::grim(&target)).await?;
                 Evidence {
@@ -346,6 +351,7 @@ async fn run_capture(
         kind: evidence.kind,
         points: (!evidence.points.is_empty()).then_some(evidence.points),
         live_mark_points: live_points,
+        live_mark_size: platform::wlroots().then_some((region.width, region.height)),
         replace_id: options.replace_id.clone(),
         comment: previous_comment,
     };
@@ -446,6 +452,26 @@ pub fn close_detail(app: &AppHandle) {
     app::destroy(app, app::POPUP);
 }
 
+// Standby only initializes GTK. No input or pixels are accessed until capture.
+static SELECTOR: std::sync::Mutex<Option<tokio::process::Child>> = std::sync::Mutex::new(None);
+
+fn prepare_selector() -> Option<tokio::process::Child> {
+    let helper = std::env::current_exe().ok()?.with_file_name("annotate-selector");
+    tokio::process::Command::new(helper)
+        .arg("standby")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn().ok()
+}
+
+pub fn prime_selector() {
+    tauri::async_runtime::spawn(async {
+        let mut slot = SELECTOR.lock().unwrap();
+        if slot.is_none() { *slot = prepare_selector(); }
+    });
+}
+
 /// Covers every display with a transparent selection surface and waits for a mark.
 async fn select_on_desktop(
     app: &AppHandle,
@@ -453,6 +479,30 @@ async fn select_on_desktop(
     backdrop: Option<Arc<Backdrop>>,
     cancel: &CancellationToken,
 ) -> Result<Marked, String> {
+    if crate::t3_toolbar() && platform::wlroots() && backdrop.is_none() {
+        let ready = SELECTOR.lock().unwrap().take().or_else(prepare_selector);
+        if let Some(mut child) = ready {
+            use tokio::io::AsyncWriteExt;
+            if let Some(mut input) = child.stdin.take() {
+                let _ = input.write_all(&kind.as_bytes()[..1]).await;
+            }
+            prime_selector();
+            let output = tokio::select! {
+                result = child.wait_with_output() => result,
+                _ = cancel.cancelled() => return Err("Capture cancelled".into()),
+                _ = tokio::time::sleep(Duration::from_secs(120)) => return Err("Capture selection timed out".into()),
+            };
+            if let Ok(out) = output {
+                if out.status.code() == Some(2) { return Err("Capture cancelled".into()); }
+                if out.status.success() {
+                    let points: Vec<Point> = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+                    let region = geometry::desktop_selection(kind, &points, &capture::wl::areas(false)?)?;
+                    return Ok(Marked { kind: kind.to_string(), points, region });
+                }
+            }
+            // Older desktops without layer-shell use the normal WebKit selector.
+        }
+    }
     let areas: Vec<Area> = match &backdrop {
         Some(_) => capture::wl::areas(false)?
             .into_iter()

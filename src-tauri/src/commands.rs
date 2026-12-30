@@ -40,6 +40,7 @@ pub fn state(app: AppHandle) -> Value {
         .collect();
     json!({
         "settings": inner.settings,
+        "t3Toolbar": crate::t3_toolbar(),
         "preservedCaptureAvailable": crate::platform::wlroots(),
         "notice": inner.notice,
         "project": destination.as_ref().map(|d| if d.project.is_empty() { d.label.clone() } else { d.project.clone() }).unwrap_or_default(),
@@ -667,7 +668,7 @@ pub fn add(app: AppHandle, window: WebviewWindow, item: NewItem) -> R<Value> {
     // Let the note window receive its acknowledgement before it is destroyed.
     let app2 = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(60));
+        if !crate::t3_toolbar() { std::thread::sleep(std::time::Duration::from_millis(60)); }
         let app3 = app2.clone();
         let _ = app2.run_on_main_thread(move || flow::finish_capture(&app3, Some(message)));
     });

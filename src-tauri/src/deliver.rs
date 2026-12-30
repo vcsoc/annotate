@@ -52,6 +52,18 @@ pub fn deliver(
                 &record.project,
                 &destination.harness,
             )?;
+            // Only the local T3 editor needs the unmarked originals. Never include
+            // them in saved batches, model attachments or the bridge payload.
+            if let Some(dir) = std::env::var_os("ANNOTATE_T3_EDIT_DIR") {
+                if crate::t3_toolbar() && record.harness == "T3 Code" {
+                    for (i, draft) in drafts.iter().enumerate() {
+                        if let Some(base) = &draft.base {
+                            std::fs::write(Path::new(&dir).join(format!("{i}.base")), base)
+                                .map_err(|e| format!("Cannot prepare annotation editor: {e}"))?;
+                        }
+                    }
+                }
+            }
             let value = serde_json::to_value(&package).unwrap();
             let result = bridge::request(
                 &record.url,

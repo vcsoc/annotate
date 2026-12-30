@@ -3,8 +3,12 @@
 <title>Annotate Console</title><link rel="stylesheet" href="style.css"></head>
 <body>
 <section id="toolbar" class="layout-timeline" hidden>
-  <header class="drag console-title"><span class="grip" aria-hidden="true">⋮⋮</span><strong class="console-name">✎ <span>Annotate Console</span></strong><span id="shortcut" class="badge"></span><button id="toggle-settings" class="icon" title="Settings" aria-label="Settings" aria-expanded="false" aria-controls="settings">⚙</button><button id="close-console" class="icon" aria-label="Close Annotate Console">×</button></header>
+  <header class="drag console-title"><span class="grip drag" title="Drag toolbar to another screen" aria-hidden="true">⋮⋮</span><strong class="console-name">✎ <span>Annotate Console</span></strong><span id="shortcut" class="badge"></span><button id="toggle-settings" class="icon" title="Settings" aria-label="Settings" aria-expanded="false" aria-controls="settings">⚙</button><button id="close-console" class="icon" aria-label="Close Annotate Console">×</button></header>
   <div class="capture-split"><button id="capture" class="primary">＋ Capture</button><select id="capture-kind" aria-label="Mark tool"><option value="freehand">✎ Freehand</option><option value="rectangle">▭ Area</option></select></div>
+  <div id="dock-tools" aria-label="Selection tool">
+    <button id="dock-freehand" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M3 14C1 8 12 0 13 5S3 19 8 17s6-8 9-5"/></svg>Freehand</button>
+    <button id="dock-rectangle" aria-pressed="false"><svg viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="12" rx="2" stroke-dasharray="3 2"/></svg>Area</button>
+  </div>
   <button id="tray-toggle" class="meter" aria-expanded="false" aria-controls="console-body" title="Show annotations"><span id="meter-dots" aria-hidden="true"></span><span id="meter-count">0/8</span><span aria-hidden="true">▾</span></button>
   <div class="project-location"><label class="muted" for="project">Send to harness / session</label><select id="project" aria-label="Annotation destination"></select><button id="project-folder" class="folder-chip" hidden title="Project folder for new harness sessions">📁 <span id="folder-label">Choose project folder…</span></button></div>
   <p id="notice" role="status">Capture → mark an app area → add a note → ✓ save here. Send or copy when ready.</p>
@@ -67,7 +71,7 @@
     <div id="empty"><strong>No annotations yet</strong><p>Click Capture and mark an area in an app.</p><p>Each entry keeps the <b>whole app with your mark</b>, plus your note.</p></div>
     <div id="detail" hidden><img id="entry-image" alt="Complete application screenshot with the marked area highlighted" title="Double-click to open beside the Console"><textarea id="entry-comment" rows="3" maxlength="8000" aria-label="Selected annotation text" placeholder="Annotation text"></textarea><div class="detail-actions"><button id="entry-retake" title="Retake and replace this annotation">↻ Retake</button><button id="entry-reuse" title="Capture a new annotation using this note">⊕ Reuse</button><button id="entry-marks" title="Open the annotation to add numbered marks">＋ Mark</button><button id="entry-copy" title="Copy this annotation to the clipboard (Ctrl/⌘+C)">⧉ Copy</button><button id="entry-remove" class="danger" title="Delete this annotation">Remove</button><span id="entry-count" class="muted"></span></div></div>
   </div>
-  <footer id="privacy-warning">⚠ Send shares all annotations with the selected destination. Each image includes the <strong>entire application</strong> with your area highlighted. Review the full screenshots for sensitive information first.</footer>
+  <footer id="privacy-warning"><button id="privacy-toggle" aria-label="Screenshot privacy warning" aria-describedby="privacy-tip" aria-expanded="false">⚠</button><span id="privacy-tip" role="tooltip">Send shares all annotations with the selected destination. Each image includes the <strong>entire application</strong> with your area highlighted. Review the full screenshots for sensitive information first.</span></footer>
 </section>
 <section id="popup" hidden>
   <header class="drag popup-head"><button id="detail-prev" class="nav" aria-label="Previous annotation">‹</button><strong id="detail-title">Annotation</strong><span id="detail-meta" class="muted ellipsis"></span><button id="detail-next" class="nav" aria-label="Next annotation">›</button><button id="detail-close" class="nav" aria-label="Close annotation detail">×</button></header>

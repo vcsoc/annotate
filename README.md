@@ -154,6 +154,41 @@ annotate wait --project "$PWD" --timeout 900
 
 This registers the terminal as a live destination, opens the Console aimed at it, and waits for Send. It then prints the request and screenshot paths. It exits with 0 when a batch arrives and 2 on timeout.
 
+### T3 Code desktop button (experimental, Linux x86-64)
+
+Run `python3 ~/Downloads/annotate-t3-linux-x64.pyz` with Python 3.9+ and the
+T3 Code 0.1.17 x86-64 AppImage. The installer looks on PATH, in Downloads,
+Applications and the standard versioned T3 directory. Pass the AppImage path
+as an argument if needed. It checks the exact supported build before extraction.
+The bundled Annotate executable needs GTK 3 and WebKitGTK 4.1.
+
+Fully quit T3 Code and launch **T3 Code + Annotate**. Click the pencil beside
+the paperclip. Choose Freehand or Area, capture a selection, then save a note.
+Drag the handle at the left edge to move the toolbar between displays.
+Choose Add another to continue, or Send to add each marked image and its note
+to your T3 draft. Click an annotation thumbnail to edit the note or redraw
+its mark, then choose Save changes. Sending the message is a separate step.
+On Wayland, GTK Layer Shell lets you draw immediately on the live screen.
+The screenshot is taken after mouse release. Escape or right-click cancels.
+Packaging the installer requires a C compiler, pkg-config and GTK Layer Shell
+development headers. Tiling desktops may require a floating rule. On Omarchy with Lua configuration,
+add these rules to `~/.config/hypr/hyprland.lua`:
+
+```lua
+hl.layer_rule({ match = { namespace = "^annotate-selection$" }, no_anim = true, animation = "none" })
+o.window({ initial_title = "^Annotate T3 Toolbar$" }, { float = true, pin = true, no_blur = true, no_anim = true })
+o.window({ initial_title = "^Annotate (Capture — display .*|Highlight)$" }, { float = true, no_blur = true, no_anim = true, no_shadow = true, border_size = 0, rounding = 0 })
+o.window({ initial_title = "^Annotate (Note|Detail)$" }, { float = true, no_anim = true })
+```
+
+This installs a separate patched copy and leaves the original launcher intact.
+Run the same installer with `--uninstall` to remove the copy. New T3 builds
+require a compatible patch. To package a compiled Annotate build for sharing:
+
+```sh
+python3 integrations/t3-code/package.py src-tauri/target/release/annotate annotate-t3-linux-x64.pyz
+```
+
 ### Writing your own integration (protocol 1)
 
 A live session is a loopback HTTP server plus a record file `~/.annotate/sessions/<uuid>.json` (mode 0600):

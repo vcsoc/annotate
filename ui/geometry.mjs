@@ -24,8 +24,19 @@ export function drawMark(ctx, kind, points, width, height) {
     const b = selectionBounds(points);
     ctx.rect(b.left * width, b.top * height, (b.right - b.left) * width, (b.bottom - b.top) * height);
   } else {
+    ctx.fillStyle = 'rgba(255, 87, 128, 0.19)';
+    ctx.strokeStyle = 'rgba(255, 59, 101, 0.82)';
+    ctx.shadowColor = 'rgba(255, 59, 101, 0.28)';
+    ctx.shadowBlur = 5;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(2, width / 700);
     ctx.moveTo(points[0][0] * width, points[0][1] * height);
-    for (const p of points.slice(1)) ctx.lineTo(p[0] * width, p[1] * height);
+    for (let i = 1; i < points.length - 1; i++) {
+      const [x, y] = points[i], [nx, ny] = points[i + 1];
+      ctx.quadraticCurveTo(x * width, y * height, (x + nx) * width / 2, (y + ny) * height / 2);
+    }
+    const last = points[points.length - 1];
+    ctx.lineTo(last[0] * width, last[1] * height);
     ctx.closePath();
   }
   ctx.fill(); ctx.stroke(); ctx.restore();

@@ -53,6 +53,7 @@ pub struct Frozen {
     pub kind: String,
     pub points: Option<Vec<Point>>,
     pub live_mark_points: Option<Vec<Point>>,
+    pub live_mark_size: Option<(f64, f64)>,
     pub replace_id: Option<String>,
     pub comment: String,
 }
@@ -297,11 +298,14 @@ pub fn open_window(app: &AppHandle, spec: WindowSpec) -> Result<WebviewWindow, S
     }
     let url = WebviewUrl::App(format!("index.html?page={}", spec.page).into());
     let b = spec.bounds;
+    // GTK can substitute its natural size for a non-resizable Wayland window.
+    // Equal size limits keep the requested geometry through hide/show cycles.
+    let fixed = platform::wlroots() && (!spec.resizable || (spec.label == TOOLBAR && crate::t3_toolbar()));
     let mut builder = WebviewWindowBuilder::new(app, spec.label, url)
         .title(spec.title)
         .decorations(false)
         .always_on_top(true)
-        .resizable(spec.resizable)
+        .resizable(spec.resizable || fixed)
         .maximizable(false)
         .minimizable(false)
         .shadow(false)
@@ -319,6 +323,9 @@ pub fn open_window(app: &AppHandle, spec: WindowSpec) -> Result<WebviewWindow, S
     } else {
         builder = builder.inner_size(b.width, b.height).position(b.x, b.y);
     }
+    if fixed {
+        builder = builder.min_inner_size(b.width, b.height).max_inner_size(b.width, b.height);
+    }
     let window = builder
         .build()
         .map_err(|e| format!("Cannot open window: {e}"))?;
@@ -332,12 +339,14 @@ pub fn open_window(app: &AppHandle, spec: WindowSpec) -> Result<WebviewWindow, S
             b.height.round() as u32,
         ));
     }
-    if spec.passive {
-        let _ = window.set_ignore_cursor_events(true);
-    }
+
     platform::float_over_fullscreen(&window);
     if spec.visible {
         show_window(app, &window, &b, spec.focus);
+        // Tao needs a realized GTK surface before it can set the input region.
+        if spec.passive {
+            let _ = window.set_ignore_cursor_events(true);
+        }
     }
     Ok(window)
 }
@@ -422,19 +431,20 @@ pub fn load_bounds(file: &PathBuf) -> (Option<Rect>, Option<String>) {
 }
 
 fn apply_limits(window: &WebviewWindow, inner: &Inner, current: &Rect) {
-    if inner.settings.console_layout == "pill" {
-        let _ = window.set_resizable(false);
-        let _ = window.set_min_size(Some(LogicalSize::new(current.width, current.height)));
-        let _ = window.set_max_size(Some(LogicalSize::new(current.width, current.height)));
-    } else {
-        let (w, h) = geometry::TIMELINE_MIN;
-        let _ = window.set_max_size(None::<LogicalSize<f64>>);
-        let _ = window.set_min_size(Some(LogicalSize::new(
-            w.min(current.width),
-            h.min(current.height),
-        )));
-        let _ = window.set_resizable(true);
+    if crate::t3_toolbar() {
+        let size = LogicalSize::new(current.width, current.height);
+        let _ = window.set_min_size(Some(size));
+        let _ = window.set_max_size(Some(size));
+        let _ = window.set_size(size);
+        return;
     }
+    let (w, h) = console_min(inner);
+    let _ = window.set_max_size(None::<LogicalSize<f64>>);
+    let _ = window.set_min_size(Some(LogicalSize::new(
+        w.min(current.width),
+        h.min(current.height),
+    )));
+    let _ = window.set_resizable(true);
 }
 
 /// Reads the Console's actual bounds and persists them.
@@ -470,7 +480,16 @@ pub fn show_console(app: &AppHandle) {
     let mut inner = lock(app);
     let min = console_min(&inner);
     let target = geometry::console_bounds(inner.console.bounds, &areas, min)
-        .unwrap_or(Rect::new(100.0, 100.0, 320.0, 600.0));
+        .unwrap_or(Rect::new(100.0, 100.0, geometry::TIMELINE_WIDTH, geometry::TIMELINE_HEIGHT));
+    let target = if crate::t3_toolbar() {
+        let (w, h) = geometry::pill_size("collapsed");
+        let position = inner.console.bounds.unwrap_or(target);
+        let area = geometry::area_for(&position, &areas).or_else(|| areas.first().copied()).unwrap_or(target);
+        Rect::new(
+            position.x.clamp(area.x, area.x + (area.width - w).max(0.0)),
+            position.y.clamp(area.y, area.y + (area.height - h).max(0.0)), w, h,
+        )
+    } else { target };
     inner.console.bounds = Some(target);
     inner.console.placing = true;
     inner.console.generation += 1;
@@ -506,6 +525,11 @@ pub fn relayout_console(app: &AppHandle) {
     ) else {
         return;
     };
+    let target = if crate::t3_toolbar() {
+        let area = areas.first().copied().unwrap_or(target);
+        let (w, h) = geometry::pill_size("collapsed");
+        Rect::new(area.x + (area.width - w) / 2.0, area.y + 6.0, w, h)
+    } else { target };
     inner.console.bounds = Some(target);
     inner.console.placing = true;
     inner.console.generation += 1;

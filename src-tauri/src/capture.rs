@@ -442,7 +442,7 @@ pub mod wl {
 
     /// Screenshot at one pixel per logical coordinate.
     pub fn grim(rect: &Rect) -> Result<RgbaImage, String> {
-        let out = platform::run("grim", &["-s", "1", "-g", &geometry(rect), "-"], 15_000)?;
+        let out = platform::run("grim", &["-l", "0", "-s", "1", "-g", &geometry(rect), "-"], 15_000)?;
         image::load_from_memory(&out)
             .map(|i| i.to_rgba8())
             .map_err(|e| format!("grim: {e}"))
@@ -518,7 +518,7 @@ pub mod wl {
 
     /// Floats, sizes and positions one of our own windows (identified by pid + title).
     pub fn place(title: &str, own_pid: u32, rect: &Rect) -> Result<(), String> {
-        for _ in 0..20 {
+        for attempt in 0..40 {
             if hypr() {
                 let clients = json("hyprctl", &["-j", "clients"])?;
                 if let Some(c) = clients.as_array().into_iter().flatten().find(|c| {
@@ -532,25 +532,30 @@ pub mod wl {
                     }
                     let selector = format!("address:{address}");
                     let r = rect.round();
-                    let _ = platform::run("hyprctl", &["dispatch", "setfloating", &selector], 2000);
-                    let _ = platform::run(
-                        "hyprctl",
-                        &[
-                            "dispatch",
-                            "resizewindowpixel",
-                            &format!("exact {} {},{selector}", r.width, r.height),
-                        ],
-                        2000,
-                    );
-                    let _ = platform::run(
-                        "hyprctl",
-                        &[
-                            "dispatch",
-                            "movewindowpixel",
-                            &format!("exact {} {},{selector}", r.x, r.y),
-                        ],
-                        2000,
-                    );
+                    if !address[2..].chars().all(|c| c.is_ascii_hexdigit()) {
+                        return Err("Invalid compositor address".into());
+                    }
+                    let dispatch = |lua: &str, legacy: &str, args: &str| -> Result<(), String> {
+                        let result = platform::run("hyprctl", &["dispatch", lua], 2000);
+                        if matches!(result, Ok(ref out) if out.starts_with(b"ok")) {
+                            return Ok(());
+                        }
+                        let out = platform::run("hyprctl", &["dispatch", legacy, args], 2000)?;
+                        if !out.starts_with(b"ok") {
+                            return Err(String::from_utf8_lossy(&out).into_owned());
+                        }
+                        Ok(())
+                    };
+                    if c["floating"] != true {
+                        dispatch(&format!("hl.dsp.window.float({{action='on',window='{selector}'}})"), "setfloating", &selector)?;
+                    }
+                    for (op, legacy, x, y) in [
+                        ("resize", "resizewindowpixel", r.width, r.height),
+                        ("move", "movewindowpixel", r.x, r.y),
+                    ] {
+                        dispatch(&format!("hl.dsp.window.{op}({{x={x},y={y},relative=false,window='{selector}'}})"),
+                            legacy, &format!("exact {x} {y},{selector}"))?;
+                    }
                     return Ok(());
                 }
             } else {
@@ -574,7 +579,7 @@ pub mod wl {
                     return Ok(());
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(std::time::Duration::from_millis(if attempt < 20 { 3 } else { 95 }));
         }
         Err("Could not find the annotation window in the compositor".into())
     }

@@ -4,7 +4,8 @@ use crate::model::{AppWindow, Point, Rect};
 
 pub const SNAP_GAP: f64 = 6.0;
 pub const SNAP_THRESHOLD: f64 = 32.0;
-pub const TIMELINE_WIDTH: f64 = 320.0;
+pub const TIMELINE_WIDTH: f64 = 280.0;
+pub const TIMELINE_HEIGHT: f64 = 522.0;
 pub const TIMELINE_HEIGHT_RATIO: f64 = 0.6;
 pub const TIMELINE_MIN: (f64, f64) = (280.0, 360.0);
 pub const DETAIL_SIZE: (f64, f64) = (640.0, 560.0);
@@ -15,6 +16,7 @@ pub fn pill_size(mode: &str) -> (f64, f64) {
     match mode {
         "expanded" => (600.0, 440.0),
         "settings" => (600.0, 560.0),
+        _ if crate::t3_toolbar() => (460.0, 38.0),
         _ => (600.0, 56.0),
     }
 }
@@ -370,8 +372,7 @@ pub fn timeline_size(area: &Rect) -> (f64, f64) {
     let full = area.height - 2.0 * SNAP_GAP;
     (
         TIMELINE_WIDTH.min(area.width - 2.0 * SNAP_GAP),
-        full.min((TIMELINE_MIN.1.min(full)).max(area.height * TIMELINE_HEIGHT_RATIO))
-            .round(),
+        full.min(TIMELINE_HEIGHT),
     )
 }
 
@@ -469,12 +470,12 @@ pub fn console_bounds(
         let w = v
             .map(|r| r.width)
             .filter(|n| n.is_finite())
-            .unwrap_or(400.0)
+            .unwrap_or(TIMELINE_WIDTH)
             .round();
         let h = v
             .map(|r| r.height)
             .filter(|n| n.is_finite())
-            .unwrap_or(600.0)
+            .unwrap_or(TIMELINE_HEIGHT)
             .round();
         (
             limit.0.min(w.min(4000.0).max(min.0)),
@@ -633,7 +634,7 @@ mod tests {
         let t = layout_bounds(None, &areas, "timeline", "collapsed", true).unwrap();
         assert_eq!(
             (t.x, t.width, t.height),
-            (1920.0 - 6.0 - 320.0, 320.0, 648.0)
+            (1920.0 - 6.0 - 280.0, 280.0, 522.0)
         );
         let p = layout_bounds(None, &areas, "pill", "collapsed", true).unwrap();
         assert_eq!((p.x, p.y, p.width, p.height), (660.0, 12.0, 600.0, 56.0));

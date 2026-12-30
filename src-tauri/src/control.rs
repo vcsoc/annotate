@@ -85,7 +85,7 @@ pub fn send_or_launch(path: &str, body: &Value) -> Result<Value, String> {
         .map_err(|e| format!("Cannot start Annotate Console: {e}"))?;
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(Duration::from_millis(20));
         if let Ok(value) = send(path, body) {
             return Ok(value);
         }

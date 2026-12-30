@@ -35,7 +35,7 @@ Usage:
                                    Open (or retarget) the Console
   annotate capture                 Start a capture (for compositor keybindings)
   annotate quit                    Close the Console, discarding unsent drafts
-  annotate wait [--project DIR] [--timeout SECS] [--harness ID] [--no-open]
+  annotate wait [--project DIR] [--timeout SECS] [--harness ID] [--no-open] [--json]
                                    Register this terminal as a destination, wait for
                                    the user to Send, print the request (exit 2 on timeout)
   annotate mcp                     Run the MCP server (stdio)
@@ -228,10 +228,27 @@ fn wait(args: &[String]) -> i32 {
         }
         eprintln!("Annotate Console is open and aimed at this session. Waiting for the user to press Send…");
     }
-    let packages = receiver.take(Duration::from_secs(timeout));
+    let packages = if t3_toolbar() {
+        let deadline = std::time::Instant::now() + Duration::from_secs(timeout);
+        let mut missed = 0;
+        loop {
+            let batch = receiver.take(Duration::from_secs(1));
+            if !batch.is_empty() || std::time::Instant::now() >= deadline {
+                break batch;
+            }
+            missed = if control::running() { 0 } else { missed + 1 };
+            if missed >= 3 { break batch; }
+        }
+    } else {
+        receiver.take(Duration::from_secs(timeout))
+    };
     if packages.is_empty() {
         eprintln!("No annotations were sent within {timeout} seconds.");
         return 2;
+    }
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", serde_json::to_string(&packages).unwrap());
+        return 0;
     }
     for p in packages {
         println!("{}", p.text);
@@ -244,6 +261,10 @@ fn wait(args: &[String]) -> i32 {
 }
 
 // ---------------------------------------------------------------- GUI
+
+fn t3_toolbar() -> bool {
+    std::env::var_os("ANNOTATE_T3_TOOLBAR").is_some()
+}
 
 fn gui() {
     if control::running() {
@@ -262,7 +283,17 @@ fn gui() {
                 .map_err(|e| e.to_string())?;
             let settings_file = config.join("settings.json");
             let bounds_file = config.join("console-size.json");
-            let settings = settings::load(&settings_file);
+            let mut settings = settings::load(&settings_file);
+            let (settings_file, bounds_file) = if t3_toolbar() {
+                settings.console_layout = "pill".into();
+                settings.countdown_seconds = 0;
+                settings.capture_mode = "live".into();
+                settings.keep_open_after_send = false;
+                settings.global_shortcut = false;
+                (config.join("t3-settings.json"), config.join("t3-size.json"))
+            } else {
+                (settings_file, bounds_file)
+            };
             let default_shortcut = std::env::var("ANNOTATE_HOTKEY")
                 .or_else(|_| std::env::var("PI_ANNOTATE_HOTKEY"))
                 .ok()
@@ -315,25 +346,26 @@ fn gui() {
                 )
                 .ok()
             };
-            let initial = initial.unwrap_or(model::Rect::new(100.0, 100.0, 320.0, 600.0));
+            let initial = initial.unwrap_or(model::Rect::new(100.0, 100.0, geometry::TIMELINE_WIDTH, geometry::TIMELINE_HEIGHT));
             app::lock(&handle).console.bounds = Some(initial);
             let window = app::open_window(
                 &handle,
                 app::WindowSpec {
                     label: app::TOOLBAR,
                     page: "toolbar",
-                    title: "Annotate Console",
+                    title: if t3_toolbar() { "Annotate T3 Toolbar" } else { "Annotate Console" },
                     bounds: initial,
                     canonical: false,
                     transparent: true,
                     focus: true,
-                    resizable: layout != "pill",
+                    resizable: true,
                     passive: false,
                     visible: false,
-                    taskbar: true,
+                    taskbar: !t3_toolbar(),
                 },
             )?;
             let _ = window;
+            if t3_toolbar() && platform::wlroots() { flow::prime_selector(); }
             app::show_console(&handle);
             shortcut::init(&handle);
             start_control(&handle)?;
